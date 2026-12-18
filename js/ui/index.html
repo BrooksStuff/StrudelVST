@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html { background: var(--background, #222); }
+  html, body { margin: 0; height: 100%; color: var(--foreground, #fff); font-family: ui-monospace, Consolas, monospace; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid color-mix(in srgb, var(--foreground, #fff) 8%, transparent); }
+  header h1 { margin: 0 8px 0 0; font-size: 20px; font-weight: 600; letter-spacing: .5px; }
+  header .spacer { flex: 1; }
+  button, select { background: transparent; color: inherit; border: none; font: inherit; font-size: 15px; cursor: pointer; padding: 4px 6px; border-radius: 4px; }
+  button:hover, select:hover { background: color-mix(in srgb, var(--foreground, #fff) 8%, transparent); }
+  select option { background: var(--background, #222); color: var(--foreground, #fff); }
+  #dot { width: 9px; height: 9px; border-radius: 50%; background: #555; display: inline-block; }
+  #dot.on { background: #c3e88d; }
+  /* Strudel's full-window visuals canvas sits behind the (transparent) editor */
+  #test-canvas { z-index: -1 !important; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #editor { flex: 1; min-width: 0; overflow: auto; font-size: 18px; }
+  .cm-editor { height: 100%; background: transparent !important; }
+  .cm-editor.cm-focused { outline: none; }
+  .cm-scroller { font-family: ui-monospace, Consolas, monospace; }
+  #status { padding: 6px 12px; min-height: 30px; font-size: 13px; border-top: 1px solid color-mix(in srgb, var(--foreground, #fff) 8%, transparent); color: color-mix(in srgb, var(--foreground, #fff) 55%, transparent); white-space: pre-wrap; }
+  #status.error { color: #ff5370; }
+  #receiver { position: absolute; inset: 0; right: auto; width: 100%; display: flex; align-items: center; justify-content: center; text-align: center;
+              background: color-mix(in srgb, var(--background, #222) 92%, transparent); font-family: system-ui, sans-serif; line-height: 1.6; padding: 40px; z-index: 5; }
+  #receiver[hidden] { display: none; }
+  main { position: relative; }
+
+  /* side panel */
+  aside { width: 400px; background: var(--background, #222); border-left: 1px solid color-mix(in srgb, var(--foreground, #fff) 8%, transparent); display: none; flex-direction: column; min-height: 0; }
+  aside.open { display: flex; }
+  .tab { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+  .tab[hidden] { display: none; }
+  .tab h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: color-mix(in srgb, var(--foreground, #fff) 55%, transparent); margin: 14px 12px 6px; font-weight: 500; }
+  aside input[type=text], aside input:not([type]), aside input[type=number], aside select { margin: 10px; padding: 6px 8px; background: color-mix(in srgb, var(--foreground, #fff) 5%, transparent); border: 1px solid color-mix(in srgb, var(--foreground, #fff) 12%, transparent); border-radius: 4px; color: inherit; font: inherit; }
+  #docs { overflow: auto; padding: 0 12px 12px; }
+  .doc { border-bottom: 1px solid color-mix(in srgb, var(--foreground, #fff) 6%, transparent); }
+  .doc > summary { cursor: pointer; padding: 6px 0; color: var(--caret, #89ddff); list-style: none; }
+  .doc > summary .syn { color: color-mix(in srgb, var(--foreground, #fff) 55%, transparent); font-size: 12px; margin-left: 6px; }
+  .doc p, .doc li { font-size: 13px; line-height: 1.45; color: var(--foreground, #fff); font-family: system-ui, sans-serif; }
+  .doc code, pre { font-family: ui-monospace, Consolas, monospace; }
+  pre { background: color-mix(in srgb, var(--foreground, #fff) 4%, transparent); padding: 8px 56px 8px 8px; border-radius: 4px; font-size: 13px; white-space: pre-wrap; position: relative; }
+  pre button { position: absolute; top: 4px; right: 4px; font-size: 11px; color: color-mix(in srgb, var(--foreground, #fff) 55%, transparent); }
+  #soundList { overflow: auto; padding: 0 8px 12px; }
+  #soundList h3 { margin: 12px 4px 4px; }
+  .sound { font-size: 13px; margin: 2px; background: color-mix(in srgb, var(--foreground, #fff) 4%, transparent); }
+  .sound sup { color: color-mix(in srgb, var(--foreground, #fff) 55%, transparent); margin-left: 2px; }
+  #console { overflow: auto; padding: 8px 12px; font-size: 12px; white-space: pre-wrap; color: var(--foreground, #fff); }
+  #console .error { color: #ff5370; }
+  #tab-settings { overflow: auto; padding-bottom: 12px; }
+  #tab-settings .row { display: flex; align-items: center; margin: 0 12px; gap: 6px; }
+  #tab-settings .row input, #tab-settings .row select { margin: 4px 0; flex: 1; }
+  #tab-settings .hint { font-size: 12px; color: color-mix(in srgb, var(--foreground, #fff) 55%, transparent); margin: 4px 12px; font-family: system-ui, sans-serif; line-height: 1.4; }
+  #tab-presets .row { display: flex; align-items: center; gap: 6px; margin: 0 4px; }
+  #tab-presets .row input { flex: 1; }
+  #tab-presets .hint { font-size: 12px; color: color-mix(in srgb, var(--foreground, #fff) 55%, transparent); margin: 4px 12px 12px; font-family: system-ui, sans-serif; line-height: 1.4; }
+  #presetList { overflow: auto; flex: 1; padding: 0 8px; }
+  .preset { display: flex; align-items: center; border-bottom: 1px solid color-mix(in srgb, var(--foreground, #fff) 6%, transparent); }
+  .preset.current > .load { color: var(--caret, #89ddff); }
+  .preset .load { flex: 1; text-align: left; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preset .act { font-size: 12px; color: color-mix(in srgb, var(--foreground, #fff) 55%, transparent); visibility: hidden; }
+  .preset:hover .act { visibility: visible; }
+  #toggles { display: flex; flex-direction: column; gap: 4px; margin: 4px 12px; font-size: 14px; }
+  #toggles label { cursor: pointer; }
+  #tab-settings label.field { font-size: 13px; color: color-mix(in srgb, var(--foreground, #fff) 65%, transparent); width: 110px; }
+
+  /* autocomplete / hover info, styled like strudel.cc */
+  .cm-tooltip { background: var(--background, #222) !important; border: 1px solid color-mix(in srgb, var(--foreground, #fff) 12%, transparent) !important; color: var(--foreground, #fff); }
+  .cm-tooltip-autocomplete ul li[aria-selected] { background: color-mix(in srgb, var(--foreground, #fff) 12%, transparent) !important; color: var(--foreground, #fff) !important; }
+  .autocomplete-info-tooltip { max-width: 460px; padding: 8px 10px; font-family: system-ui, sans-serif; font-size: 13px; }
+  .autocomplete-info-function-name { margin: 0 0 6px; font-family: ui-monospace, Consolas, monospace; color: var(--caret, #89ddff); }
+  .autocomplete-info-tooltip pre { margin: 6px 0; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>&#127744; strudel</h1>
+    <button id="update" title="Ctrl+Enter">update</button>
+    <select id="mode" title="Output"><option value="0">audio out</option><option value="1">midi out</option><option value="2">receive midi port 2</option><option value="3">receive midi port 3</option><option value="4">receive midi port 4</option><option value="5">receive midi port 5</option><option value="6">receive midi port 6</option><option value="7">receive midi port 7</option><option value="8">receive midi port 8</option></select>
+    <span id="dot" title="DAW transport"></span>
+    <span class="spacer"></span>
+    <button data-tab="presets">presets</button>
+    <button data-tab="reference">reference</button>
+    <button data-tab="sounds">sounds</button>
+    <button data-tab="console">console</button>
+    <button data-tab="settings">settings</button>
+  </header>
+  <main>
+    <div id="editor"></div>
+    <div id="receiver" hidden></div>
+    <aside id="panel">
+      <div class="tab" id="tab-presets" hidden>
+        <div class="row"><input id="presetName" placeholder="preset name" spellcheck="false"><button id="savePreset">save</button></div>
+        <div class="row"><input id="presetSearch" placeholder="search presets..." spellcheck="false"></div>
+        <div id="presetList"></div>
+        <div class="row"><button id="importPreset">import...</button><button id="showPresets">open folder</button></div>
+        <div class="hint">Presets are plain text files of your code in Documents\Strudel Presets. Click one to load and play it; export saves a copy anywhere.</div>
+      </div>
+      <div class="tab" id="tab-reference">
+        <input id="search" placeholder="search functions..." spellcheck="false">
+        <div id="docs"></div>
+      </div>
+      <div class="tab" id="tab-sounds" hidden>
+        <input id="soundSearch" placeholder="search sounds..." spellcheck="false">
+        <div id="soundList"></div>
+      </div>
+      <div class="tab" id="tab-console" hidden><div id="console"></div></div>
+      <div class="tab" id="tab-settings" hidden>
+        <h3>sample folder</h3>
+        <div class="row"><input id="folder" placeholder="C:\path\to\samples" spellcheck="false"><button id="chooseFolder">choose...</button><button id="rescan">rescan</button></div>
+        <div class="hint"><span id="soundCount"></span>. Each sub-folder holding audio files is a sound named after it (files in name order are <code>n</code> 0, 1, 2, ...); <code>strudel.json</code> files are read too; <code>wt_</code> names are wavetables. Saved for every project and session.</div>
+        <h3>editor</h3>
+        <div class="row"><label class="field">theme</label><select id="theme"></select></div>
+        <div class="row"><label class="field">keybindings</label><select id="keybindings"><option>codemirror</option><option>vim</option><option>emacs</option><option>vscode</option></select></div>
+        <div class="row"><label class="field">font size</label><input id="fontSize" type="number" min="8" max="48"></div>
+        <div class="row"><label class="field">font family</label><select id="fontFamily"><option>monospace</option><option>Consolas</option><option>Cascadia Code</option><option>Courier New</option><option>Lucida Console</option></select></div>
+        <div id="toggles"></div>
+        <div class="row"><button id="resetSettings">reset editor settings</button></div>
+      </div>
+    </aside>
+  </main>
+  <div id="status">Ctrl+Enter: update all. Shift+Enter: update the block under the cursor. Ctrl+.: stop that block at the end of the cycle. 1 cycle = 1 bar. Ctrl+Space for completions. Choose a sample folder in settings.</div>
+  <script type="module" src="ui.bundle.js"></script>
+</body>
+</html>

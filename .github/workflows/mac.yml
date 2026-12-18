@@ -1,0 +1,20 @@
+name: macOS build
+on: [push, workflow_dispatch]
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -G Xcode
+      - run: cmake --build build --config Release --parallel 4 -- -quiet
+      - run: build/engine_test_artefacts/Release/engine_test
+      - name: Package
+        run: |
+          cd build/StrudelVST_artefacts/Release
+          ditto -c -k --keepParent VST3/Strudel.vst3 ../../../Strudel-vst3-mac.zip
+          ditto -c -k --keepParent AU/Strudel.component ../../../Strudel-au-mac.zip
+          ditto -c -k --keepParent Standalone/Strudel.app ../../../Strudel-standalone-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Strudel-mac
+          path: Strudel-*-mac.zip
