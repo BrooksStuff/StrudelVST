@@ -223,6 +223,11 @@ public:
         for (auto& a : active) if (a.voice) { a.voice->fadeStep = 1.0f / 64; }
     }
 
+    void fadePreviews()
+    {
+        for (auto& a : active) if (a.voice && a.voice->preview) a.voice->fadeStep = 1.0f / 64; // 64 samples: instant, no click (as allOff)
+    }
+
     // Worker side: frees finished voices outside the audio thread.
     void freeDead()
     {

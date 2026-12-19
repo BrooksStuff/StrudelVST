@@ -472,6 +472,7 @@ struct Voice
     struct Duck { int orbit; double onset, attack, depth; };
     std::vector<Duck> ducks;
     float fade = 1, fadeStep = 0; // voice stealing / cut groups
+    bool preview = false; // the sound browser's, faded by Mixer::fadePreviews
 
     void render (float* L, float* R, int n)
     {

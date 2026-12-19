@@ -6,6 +6,19 @@ const docs = JSON.parse(fs.readFileSync(new URL('./ui/docs.json', import.meta.ur
 
 const q = (b = 0, e = 1, midi = false) => JSON.parse(__strudelQuery(b, e, 0.5, 48000, midi));
 let fails = 0;
+
+// parameter hints (ui/call-at.mjs)
+const { callAt } = await import('./ui/call-at.mjs');
+const hint = (t) => JSON.stringify(callAt(t));
+for (const [t, want] of [
+  ['s("bd").lpf(', '{"name":"lpf","arg":0}'],
+  ['euclid(3, ', '{"name":"euclid","arg":1}'],
+  ['euclid("<3, 5>", [1,2], ', '{"name":"euclid","arg":2}'],
+  ['note("c").slow(2).fast(', '{"name":"fast","arg":0}'],
+  ['x(1, // a, b\n', '{"name":"x","arg":1}'],
+  ['s("bd").lpf(200)', undefined],
+])
+  if (hint(t) !== want) (fails++, console.log('FAIL callAt', JSON.stringify(t), hint(t)));
 const must = async (code, test) => {
   const err = await __strudelEval(code);
   const ok = !err && test(q());

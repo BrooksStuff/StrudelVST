@@ -157,6 +157,42 @@ public:
         return out;
     }
 
+    // sound browser: plays one sound now, whatever the transport or the code is doing
+    // a new preview cuts the previous one; stopPreview() fades it out
+    void preview (const juce::String& name, int n)
+    {
+        if (! prepared) return;
+        auto* v = new juce::DynamicObject();
+        v->setProperty ("s", name);
+        v->setProperty ("n", n);
+        double seconds = 1;
+        if (double t = 0; auto buf = samples.load (samples.pick (name.toLowerCase().toStdString(), n, 36, t)))
+            seconds = juce::jlimit (0.2, 10.0, (double) buf->length() / buf->sampleRate);
+        std::unique_ptr<sd::Voice> voice;
+        {
+            std::lock_guard build (buildLock); // the worker's voice-building state
+            sd::BuildEnv env;
+            env.ctx = { sr, 1.0 / sr };
+            env.cps = currentBpm / 60.0 / beatsPerCycle;
+            env.samples = &samples;
+            env.buses = mixer.buses();
+            env.noiseCache = &noiseCache;
+            env.rng = &rng;
+            std::string error;
+            voice = sd::buildVoice (juce::var (v), seconds * env.cps, env, error);
+            if (! error.empty()) log (error);
+        }
+        if (! voice) return;
+        voice->preview = true;
+        std::lock_guard lock (previewLock);
+        previewVoice = std::move (voice); // ponytail: replaces an unplayed one; the old voice is freed here, off the audio thread
+    }
+    void stopPreview()
+    {
+        { std::lock_guard lock (previewLock); previewVoice.reset(); } // one not started yet never plays
+        stopPreviewRequested = true;
+    }
+
     void setSlider (const juce::String& id, double v) { std::lock_guard lock (engineLock); engine.setSlider (id.toStdString(), v); }
     void dispatch (const juce::String& type, const juce::String& json) { std::lock_guard lock (engineLock); engine.dispatch (type.toStdString(), json.toStdString()); }
 
@@ -310,6 +346,13 @@ public:
         }
         else
             flushNoteOffs (midi);
+
+        if (stopPreviewRequested.exchange (false)) mixer.fadePreviews();
+        if (std::unique_lock lock (previewLock, std::try_to_lock); lock.owns_lock() && previewVoice)
+        {
+            mixer.fadePreviews();
+            starts.insert (starts.begin(), { sampleClock, std::move (previewVoice) });
+        }
 
         mixer.render (buffer.getWritePointer (0), buffer.getWritePointer (1), n, sampleClock, starts, maxPolyphony);
         sampleClock += n;
@@ -659,7 +702,8 @@ private:
     int oscPort = 0;
     bool oscOk = false;
 
-    std::mutex engineLock, eventsLock, buildLock, miscLock;
+    std::mutex engineLock, eventsLock, buildLock, miscLock, previewLock;
+    std::unique_ptr<sd::Voice> previewVoice;
     std::vector<Event> ahead, consumed; // ahead: sorted by onset, filled by the worker, consumed by processBlock
     std::vector<sd::Mixer::Pending> starts;
     juce::String sampleFolder;
@@ -677,7 +721,7 @@ private:
     double sr = 44100;
     std::atomic<int> maxPolyphony { 128 }, soundCount { 0 };
     std::atomic<bool> resetRequested { true }, stopWorker { false }, transportPlaying { false }, scanRequested { true },
-        samplePathsChanged { false }, ccDirty { false }, notesDirty { false }, prepared { false };
+        samplePathsChanged { false }, ccDirty { false }, notesDirty { false }, prepared { false }, stopPreviewRequested { false };
     std::thread worker; // started in the constructor body, after every member exists
     std::atomic<float>* mode = nullptr;
     std::vector<NoteOff> pendingOffs;
@@ -816,6 +860,8 @@ private:
                       .withNativeFunction ("setSampleFolder", [this] (auto& args, auto done) { proc.setSampleFolder (args[0].toString()); done ({}); })
                       .withNativeFunction ("rescanSamples", [this] (auto&, auto done) { proc.rescan(); done ({}); })
                       .withNativeFunction ("listSounds", [this] (auto&, auto done) { done (proc.listSounds()); })
+                      .withNativeFunction ("preview", [this] (auto& args, auto done) { proc.preview (args[0].toString(), args[1]); done ({}); })
+                      .withNativeFunction ("stopPreview", [this] (auto&, auto done) { proc.stopPreview(); done ({}); })
                       .withNativeFunction ("listPresets", [] (auto&, auto done) { done (listPresets()); })
                       .withNativeFunction ("loadPreset", [] (auto& args, auto done) { done (presetFile (args[0].toString()).loadFileAsString()); })
                       .withNativeFunction ("savePreset", [] (auto& args, auto done)

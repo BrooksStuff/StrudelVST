@@ -47,6 +47,10 @@
   #soundList { overflow: auto; padding: 0 8px 12px; }
   #soundList h3 { margin: 12px 4px 4px; }
   .sound { font-size: 13px; margin: 2px; background: color-mix(in srgb, var(--foreground, #fff) 4%, transparent); }
+  #soundBar { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-top: 1px solid color-mix(in srgb, var(--foreground, #fff) 8%, transparent); font-size: 14px; }
+  #soundBar[hidden] { display: none; }
+  #soundBar .spacer { flex: 1; }
+  #soundList { flex: 1; }
   .sound sup { color: color-mix(in srgb, var(--foreground, #fff) 55%, transparent); margin-left: 2px; }
   #console { overflow: auto; padding: 8px 12px; font-size: 12px; white-space: pre-wrap; color: var(--foreground, #fff); }
   #console .error { color: #ff5370; }
@@ -73,6 +77,10 @@
   .autocomplete-info-tooltip { max-width: 460px; padding: 8px 10px; font-family: system-ui, sans-serif; font-size: 13px; }
   .autocomplete-info-function-name { margin: 0 0 6px; font-family: ui-monospace, Consolas, monospace; color: var(--caret, #89ddff); }
   .autocomplete-info-tooltip pre { margin: 6px 0; }
+  .param-hint { padding: 4px 8px; font-size: 13px; max-width: 460px; }
+  .param-hint b { color: var(--caret, #89ddff); }
+  .param-hint div { font-family: system-ui, sans-serif; margin-top: 2px; color: color-mix(in srgb, var(--foreground, #fff) 75%, transparent); }
+  .param-hint div p { margin: 0; }
 </style>
 </head>
 <body>
@@ -105,7 +113,8 @@
       </div>
       <div class="tab" id="tab-sounds" hidden>
         <input id="soundSearch" placeholder="search sounds..." spellcheck="false">
-        <div id="soundList"></div>
+        <div id="soundList" title="click to hear, double-click to insert"></div>
+        <div class="row" id="soundBar" hidden><button id="prevSample" title="previous sample">&lsaquo;</button><span id="picked"></span><button id="nextSample" title="next sample">&rsaquo;</button><span class="spacer"></span><button id="stopSound">stop</button><button id="insertSound">insert</button></div>
       </div>
       <div class="tab" id="tab-console" hidden><div id="console"></div></div>
       <div class="tab" id="tab-settings" hidden>

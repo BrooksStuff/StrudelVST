@@ -13,8 +13,9 @@ import '../node_modules/@strudel/webaudio/spectrum.mjs';
 import { scope as pluginScope } from '../shared.js';
 import { scopeData, wanted } from './superdough-shim.js';
 import docs from './docs.json';
-import { keymap } from '@codemirror/view';
-import { Prec, StateEffect } from '@codemirror/state';
+import { callAt } from './call-at.mjs';
+import { keymap, showTooltip } from '@codemirror/view';
+import { Prec, StateEffect, StateField } from '@codemirror/state';
 
 const { initEditor, codemirrorSettings, defaultSettings, compartments, extensions, parseBooleans, activateTheme, themes } = cm;
 
@@ -32,7 +33,7 @@ const native = (name) => (...params) =>
     window.__JUCE__.backend.emitEvent('__juce__invoke', { name, params, resultId });
   });
 const plugin = Object.fromEntries(
-  ['evaluate', 'getState', 'setMode', 'setSlider', 'dispatch', 'getScope', 'chooseSampleFolder', 'setSampleFolder', 'rescanSamples', 'listSounds',
+  ['evaluate', 'getState', 'setMode', 'setSlider', 'dispatch', 'getScope', 'chooseSampleFolder', 'setSampleFolder', 'rescanSamples', 'listSounds', 'preview', 'stopPreview',
    'listPresets', 'evaluateBlock', 'stopBlocks', 'getBlocks', 'loadPreset', 'savePreset', 'presetExists', 'deletePreset', 'exportPreset', 'importPreset', 'showPresetFolder'].map(
     (n) => [n, native(n)],
   ),
@@ -173,6 +174,33 @@ const onChange = (v) => {
   if (v.docChanged)
     blocks = blocks.map((b) => ({ ...b, from: v.changes.mapPos(b.from, -1), to: v.changes.mapPos(b.to, 1) }));
 };
+// parameter hints: inside foo( ... ), a tooltip with foo's parameter names, the current one bold
+const docByName = new Map();
+for (const d of docs) for (const n of [d.name, ...d.synonyms]) if (d.params.length && !docByName.has(n)) docByName.set(n, d);
+const paramHint = StateField.define({
+  create: () => null,
+  update(_, tr) {
+    const pos = tr.state.selection.main.head;
+    const call = parseBooleans(settings.isTooltipEnabled) && callAt(tr.state.doc.sliceString(0, pos));
+    const d = call?.name && docByName.get(call.name);
+    if (!d) return null;
+    return {
+      pos,
+      above: true, // autocomplete opens below
+      create: () => {
+        const dom = document.createElement('div');
+        dom.className = 'param-hint';
+        const p = d.params[Math.min(call.arg, d.params.length - 1)];
+        dom.innerHTML =
+          `<code>${esc(call.name)}(${d.params.map((x) => (x === p ? `<b>${esc(x.name)}</b>` : esc(x.name))).join(', ')})</code>` +
+          `<div><i>${esc(p.type)}</i> ${p.description.replace(/^<p>|<\/p>$/g, '')}</div>`;
+        return { dom };
+      },
+    };
+  },
+  provide: (f) => showTooltip.from(f),
+});
+
 view = initEditor({ root: $('editor'), initialCode: initial.code, onChange, onEvaluate: update, onStop: stopBlock });
 view.dispatch({
   effects: StateEffect.appendConfig.of(Prec.highest(keymap.of([{ key: 'Shift-Enter', run: () => (updateBlock(), true) }]))),
@@ -280,13 +308,33 @@ const SYNTHS = ['sine', 'triangle', 'square', 'sawtooth', 'supersaw', 'pulse', '
 async function renderSounds() {
   const samples = (await plugin.listSounds()) || [];
   const q = $('soundSearch').value.toLowerCase();
-  const item = (name, n) => (name.includes(q) ? `<button class="sound" data-s="${esc(name)}">${esc(name)}${n > 1 ? `<sup>${n}</sup>` : ''}</button>` : '');
+  const item = (name, n) => (name.includes(q) ? `<button class="sound" data-s="${esc(name)}" data-count="${n}">${esc(name)}${n > 1 ? `<sup>${n}</sup>` : ''}</button>` : '');
   $('soundList').innerHTML =
     `<h3>synths</h3>${SYNTHS.map((s) => item(s, 0)).join('')}` +
     `<h3>samples${samples.length ? '' : ' (choose a folder in settings)'}</h3>${samples.map(([s, n]) => item(s, n)).join('')}`;
 }
 $('soundSearch').oninput = renderSounds;
-$('soundList').onclick = (e) => e.target.closest('.sound') && insert(`s("${e.target.closest('.sound').dataset.s}")`);
+// click: hear it (‹ › step through its samples); double-click or insert: put s("name:n") in the code
+let picked = null; // { s, n, count }
+const pickedName = () => (picked.n ? `${picked.s}:${picked.n}` : picked.s);
+function playPicked() {
+  plugin.preview(picked.s, picked.n);
+  $('picked').textContent = pickedName() + (picked.count > 1 ? `  (${picked.n + 1}/${picked.count})` : '');
+  $('soundBar').hidden = false;
+  $('prevSample').hidden = $('nextSample').hidden = picked.count <= 1;
+}
+$('soundList').onclick = (e) => {
+  const b = e.target.closest('.sound');
+  if (!b) return;
+  picked = { s: b.dataset.s, n: 0, count: Number(b.dataset.count) };
+  playPicked();
+};
+$('soundList').ondblclick = (e) => e.target.closest('.sound') && $('insertSound').click();
+const step = (d) => ((picked.n = (picked.n + d + picked.count) % picked.count), playPicked());
+$('prevSample').onclick = () => step(-1);
+$('nextSample').onclick = () => step(1);
+$('stopSound').onclick = () => plugin.stopPreview();
+$('insertSound').onclick = () => insert(`s("${pickedName()}")`);
 
 // settings: sample folder (kept by the plugin) and editor settings (kept in the WebView's storage)
 // presets: the editor's code as .txt files (see StrudelEditor in Plugin.cpp)

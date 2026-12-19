@@ -6,7 +6,8 @@ to another instrument).
 
 - Timing follows the DAW transport: 1 cycle = 1 bar (4 beats). `setcps` is ignored.
 - The editor is Strudel's own (CodeMirror) in a WebView2: Ctrl+Enter to update, Ctrl+Space for
-  completions with docs, hover for docs. Side panel: **reference** (572 functions), **sounds**,
+  completions with docs, hover for docs, and a parameter hint while typing a call's arguments
+  (`.lpf(`...). Side panel: **reference** (572 functions), **sounds**,
   **console** (errors and engine messages), **settings**.
 - If evaluation fails, the previous pattern keeps playing.
 
@@ -25,6 +26,8 @@ to another instrument).
   `tremolo`, `compressor`, `pan`, `phaser`, `delay`, `room` (generated or `ir` sample), `djf`,
   `duck`, `orbit`, `bus`/`bmod`, `lfo`/`env` modulators, `FX` chains, `stretch`, `transient`,
   `setMaxPolyphony`, `setGainCurve`, `setDefault`.
+- The **sounds** tab previews: click a sound to hear it, ‹ › to step through its samples, **stop** to
+  cut it, **insert** (or double-click) to put `s("name:n")` in the code.
 
 ## Visuals and controls
 
