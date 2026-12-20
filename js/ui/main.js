@@ -10,7 +10,7 @@ import * as draw from '@strudel/draw';
 import { transpiler } from '@strudel/transpiler';
 import '../node_modules/@strudel/webaudio/scope.mjs'; // .scope/.tscope/.fscope, fed by superdough-shim
 import '../node_modules/@strudel/webaudio/spectrum.mjs';
-import { scope as pluginScope } from '../shared.js';
+import { scope as pluginScope, noteState } from '../shared.js';
 import { scopeData, wanted } from './superdough-shim.js';
 import docs from './docs.json';
 import { callAt } from './call-at.mjs';
@@ -236,6 +236,7 @@ for (const type of ['keydown', 'keyup']) window.addEventListener(type, (e) => !e
 
 // --- playhead / state polling ---
 let lastCycle = 0;
+let lastNotes = '';
 async function frame() {
   const s = await plugin.getState();
   cycle = s.cycle;
@@ -243,6 +244,12 @@ async function frame() {
   if (blocks.some((b) => b.stop !== undefined && cycle >= b.stop && shownBlocks.some((x) => x.id === b.id)))
     localEvaluate(); // a stopped block ended: stop highlighting it
   lastCycle = cycle;
+  // MIDI notes into the plugin, so .cue() here highlights and draws what plays
+  if (s.notes && String(s.notes) !== lastNotes) {
+    lastNotes = String(s.notes);
+    s.notes.forEach((v, i) => (noteState[i] = { held: (v & 1) === 1, presses: v >> 1 }));
+    drawer.invalidate(scheduler);
+  }
   $('dot').className = s.playing ? 'on' : '';
   if (document.activeElement !== $('mode')) $('mode').value = String(s.mode);
   $('receiver').hidden = s.mode < 2;

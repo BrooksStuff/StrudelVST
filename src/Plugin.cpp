@@ -5,6 +5,7 @@
 #include "Mixer.h"
 #include <atomic>
 #include <deque>
+#include <limits>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -12,6 +13,7 @@
 static constexpr double beatsPerCycle = 4.0;   // 1 Strudel cycle = 1 bar of 4/4 at the DAW tempo
 static constexpr double chunksPerCycle = 16.0; // worker queries grid-aligned 1/16-cycle chunks (cheap for Strudel's fractions)
 static constexpr double lookaheadCycles = 0.25;
+static constexpr double maxLateCycles = 0.1; // how late an event may still start (after a MIDI note re-query)
 
 static const char* defaultCode = R"($: s("bd*4, [- sd]*2, hh*8")
 $: note("<c2 eb2 g1 bb1>*8").s("sawtooth").lpf(800).lpenv(2).room(.3)
@@ -23,6 +25,7 @@ struct Event
     std::unique_ptr<sd::Voice> voice;
     std::vector<juce::MidiMessage> midi;
     int noteOffNote = -1, noteOffChannel = 1, port = 1;
+    bool late = false; // its onset had passed when the worker queued it
 };
 
 // MIDI ports 2..8: a Strudel instance plays .midi(N) patterns into port N; instances set to
@@ -150,6 +153,13 @@ public:
     }
     void rescan() { scanRequested = true; }
     int getSoundCount() const { return soundCount; }
+    // MIDI notes in, as presses * 2 + held, for the editor's copy of .cue()
+    juce::var getNotes() const
+    {
+        juce::Array<juce::var> out;
+        for (size_t i = 0; i < 128; ++i) out.add (notePresses[i] * 2 + (noteHeld[i] ? 1 : 0));
+        return out;
+    }
     juce::var listSounds()
     {
         juce::Array<juce::var> out;
@@ -243,40 +253,7 @@ public:
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override
     {
         buffer.clear();
-        for (const auto m : midi) // MIDI input: CCs feed midin(), notes feed .cue()
-        {
-            const auto msg = m.getMessage();
-            if (msg.isController())
-            {
-                ccIn[(size_t) ((msg.getChannel() - 1) * 128 + msg.getControllerNumber())] = msg.getControllerValue() / 127.0f;
-                ccDirty = true;
-            }
-            else if (msg.isNoteOn())
-            {
-                noteHeld[(size_t) msg.getNoteNumber()] = true;
-                ++notePresses[(size_t) msg.getNoteNumber()];
-                notesDirty = true;
-            }
-            else if (msg.isNoteOff())
-            {
-                noteHeld[(size_t) msg.getNoteNumber()] = false;
-                notesDirty = true;
-            }
-        }
-        midi.clear();
         const int n = buffer.getNumSamples();
-        const int modeIndex = (int) mode->load(); // 0 audio, 1 midi, 2..8 receive that port
-        if (modeIndex != lastMode)
-        {
-            flushNoteOffs (midi);
-            mixer.allOff();
-            lastMode = modeIndex;
-        }
-        MidiPort* receiving = modeIndex >= 2 ? &midiPorts[std::min (modeIndex, kMidiPorts)] : nullptr;
-        auto& srcLock = receiving ? receiving->lock : eventsLock;
-        auto& srcAhead = receiving ? receiving->ahead : ahead;
-        auto& srcConsumed = receiving ? receiving->consumed : consumed;
-
         // Host transport; free-running 120 BPM when there is none (standalone app).
         double bpm = 120, ppq = freePpq;
         bool playing = true;
@@ -302,6 +279,37 @@ public:
         transportPlaying = playing;
         playheadCycle = c1; // the worker keeps looking ahead even while stopped, so the first downbeat is ready
 
+        for (const auto m : midi) // MIDI input: CCs feed midin(), notes feed .cue()
+        {
+            const auto msg = m.getMessage();
+            if (msg.isController())
+            {
+                ccIn[(size_t) ((msg.getChannel() - 1) * 128 + msg.getControllerNumber())] = msg.getControllerValue() / 127.0f;
+                ccDirty = true;
+            }
+            else if (msg.isNoteOn() || msg.isNoteOff())
+            {
+                if (msg.isNoteOn()) ++notePresses[(size_t) msg.getNoteNumber()];
+                noteHeld[(size_t) msg.getNoteNumber()] = msg.isNoteOn();
+                // the worker re-queries from here, so cued events at or after the note aren't lost
+                const double at = playing ? c0 + m.samplePosition * cyclesPerSample : c0;
+                for (double cur = noteChangeAt.load(); at < cur && ! noteChangeAt.compare_exchange_weak (cur, at);) {}
+                notesDirty = true;
+            }
+        }
+        midi.clear();
+        const int modeIndex = (int) mode->load(); // 0 audio, 1 midi, 2..8 receive that port
+        if (modeIndex != lastMode)
+        {
+            flushNoteOffs (midi);
+            mixer.allOff();
+            lastMode = modeIndex;
+        }
+        MidiPort* receiving = modeIndex >= 2 ? &midiPorts[std::min (modeIndex, kMidiPorts)] : nullptr;
+        auto& srcLock = receiving ? receiving->lock : eventsLock;
+        auto& srcAhead = receiving ? receiving->ahead : ahead;
+        auto& srcConsumed = receiving ? receiving->consumed : consumed;
+
         // Take the prebuilt events in [c0, c1); the audio thread never runs JS or builds voices.
         starts.clear();
         if (std::unique_lock lock (srcLock, std::try_to_lock); lock.owns_lock())
@@ -310,7 +318,8 @@ public:
             for (; k < srcAhead.size() && srcAhead[k].onset < c1; ++k)
             {
                 auto& e = srcAhead[k];
-                if (e.onset < c0 || ! playing) continue;
+                // late events (queried after a MIDI note changed what plays) start now, unless stale
+                if (! playing || (e.onset < c0 && ! (e.late && c0 - e.onset < maxLateCycles))) continue;
                 const int off = juce::jlimit (0, n - 1, (int) ((e.onset - c0) / cyclesPerSample));
                 if (e.voice) starts.push_back ({ sampleClock + off, std::move (e.voice) });
                 for (auto& m : e.midi) midi.addEvent (m, off);
@@ -393,7 +402,7 @@ private:
     //==============================================================================
     void workerLoop()
     {
-        double queriedUntil = 0, keepFrom = 0;
+        double queriedUntil = 0, keepFrom = 0, noteFrom = std::numeric_limits<double>::infinity();
         while (! stopWorker)
         {
             if (scanRequested.exchange (false))
@@ -428,7 +437,8 @@ private:
                         if (const int v = notePresses[(size_t) i] * 2 + (noteHeld[(size_t) i] ? 1 : 0); v != noteSent[(size_t) i])
                             engine.setNote (i, (noteSent[(size_t) i] = v) & 1, v / 2);
                 }
-                resetRequested = true; // re-query ahead so cued patterns start / stop now
+                noteFrom = std::min (noteFrom, noteChangeAt.exchange (std::numeric_limits<double>::infinity()));
+                resetRequested = true; // re-query from the note on so cued patterns start / stop with it
             }
             {
                 std::lock_guard lock (eventsLock);
@@ -458,8 +468,9 @@ private:
                     ahead.clear();
                 }
                 clearFedPorts();
-                queriedUntil = std::floor (now * chunksPerCycle) / chunksPerCycle;
-                keepFrom = now;
+                keepFrom = std::max (std::min (now, noteFrom - 1e-4), now - maxLateCycles); // 1e-4: a note on the beat may land a hair after it
+                noteFrom = std::numeric_limits<double>::infinity();
+                queriedUntil = std::floor (keepFrom * chunksPerCycle) / chunksPerCycle;
             }
             if (queriedUntil >= now + lookaheadCycles)
             {
@@ -490,9 +501,11 @@ private:
             queriedUntil += 1.0 / chunksPerCycle;
             std::stable_sort (chunk.begin(), chunk.end(), [] (auto& a, auto& b) { return a.onset < b.onset; });
             if (resetRequested) continue; // a reset arrived mid-query: this chunk is stale
+            const double played = playheadCycle; // the audio thread is past this
             for (auto& e : chunk)
             {
                 if (e.onset < keepFrom) continue;
+                e.late = e.onset < played;
                 if (e.port > 1)
                 {
                     auto& p = midiPorts[std::min (e.port, kMidiPorts)];
@@ -716,6 +729,7 @@ private:
     std::array<std::atomic<int>, 128> notePresses {};
     std::array<std::atomic<bool>, 128> noteHeld {};
     std::array<int, 128> noteSent {}; // worker only: presses * 2 + held, as last sent to JS
+    std::atomic<double> noteChangeAt { std::numeric_limits<double>::infinity() }; // earliest unhandled note on/off, in cycles
 
     std::atomic<double> playheadCycle { 0 }, currentBpm { 120 };
     double sr = 44100;
@@ -772,6 +786,7 @@ private:
         o->setProperty ("logs", proc.takeLogs());
         o->setProperty ("sampleFolder", proc.getSampleFolder());
         o->setProperty ("soundCount", proc.getSoundCount());
+        o->setProperty ("notes", proc.getNotes());
         return o;
     }
 

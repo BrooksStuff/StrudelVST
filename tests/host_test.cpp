@@ -90,6 +90,33 @@ int main (int argc, char** argv)
         transport.ppq += block / sr * transport.bpm / 60;
         juce::Thread::sleep (block * 1000 / (int) sr); // real time, so the workers keep up
     }
+    // .cue: a note pressed exactly on a downbeat plays that downbeat's event (not just the next bar's)
+    {
+        juce::String err;
+        transport.ppq = 0;
+        auto p = fmt.createInstanceFromDescription (*descs[0], sr, block, err);
+        p->setPlayHead (&transport);
+        p->prepareToPlay (sr, block);
+        setCode (*p, "$: note(\"c4\").s(\"sine\").cue(\"c3\", \"hold\")");
+        float before = 0, after = 0;
+        bool pressed = false;
+        for (int b = 0; b < (int) (5 * sr / block); ++b) // press at bar 2 (4 s), listen for 0.5 s
+        {
+            buf.clear();
+            midi.clear();
+            const bool press = ! pressed && transport.ppq >= 8 - 1e-9;
+            if (press) midi.addEvent (juce::MidiMessage::noteOn (1, 48, (juce::uint8) 100), 0), pressed = true;
+            p->processBlock (buf, midi);
+            (pressed ? after : before) = std::max (pressed ? after : before, buf.getMagnitude (0, block));
+            transport.ppq += block / sr * transport.bpm / 60;
+            juce::Thread::sleep (block * 1000 / (int) sr);
+            if (pressed && transport.ppq > 9) break; // 0.5 s after the press, before bar 3
+        }
+        p->releaseResources();
+        std::printf ("cue: peak %.3f before the press, %.3f in the 0.5 s after it\n", before, after);
+        if (before > 0.01f || after < 0.01f) { std::printf ("host_test FAILED\n"); return 1; }
+    }
+
     bool ok = true;
     for (int i = 0; i < count; ++i)
     {
