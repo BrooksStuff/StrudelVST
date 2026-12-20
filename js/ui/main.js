@@ -389,7 +389,7 @@ $('savePreset').onclick = async () => {
   status(`saved preset "${saved}"`);
   renderPresets();
 };
-$('presetName').onkeydown = (e) => e.key === 'Enter' && $('savePreset').click();
+$('presetName').onkeydown = (e) => { if (e.key === 'Enter') $('savePreset').click(); }; // returning false would cancel every other key
 $('presetSearch').oninput = renderPresets;
 $('importPreset').onclick = async () => {
   const name = await plugin.importPreset();

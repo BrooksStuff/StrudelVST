@@ -1,0 +1,15 @@
+[
+  {
+    "name": "cue",
+    "synonyms": [],
+    "description": "<p>Plays the pattern only when a MIDI note comes in on the plugin's track (any channel). The change is heard from the press on, in sync with the bar. Works on anything: a <code>$:</code> line, a <code>stack</code>, a single pattern.</p>",
+    "params": [
+      { "name": "note", "type": "number | string", "description": "the MIDI note: a number 0..127 or a name like <code>\"c3\"</code>" },
+      { "name": "mode", "type": "string", "description": "<code>\"toggle\"</code> (default): each press starts or stops it. <code>\"hold\"</code>: plays while the key is held." }
+    ],
+    "examples": [
+      "$: s(\"bd*4\").cue(\"c3\")",
+      "$: note(\"c e g b\").s(\"sawtooth\").cue(60, \"hold\")"
+    ]
+  }
+]

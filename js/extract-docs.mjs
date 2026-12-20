@@ -21,5 +21,11 @@ const docs = all
   }))
   .sort((a, b) => a.name.localeCompare(b.name));
 
-fs.writeFileSync(new URL('./ui/docs.json', import.meta.url), JSON.stringify(docs));
-console.log(`extracted ${docs.length} docs`);
+// the plugin's own functions (plugin-docs.json, same shape), listed among Strudel's
+const ours = JSON.parse(fs.readFileSync(new URL('./plugin-docs.json', import.meta.url), 'utf8'));
+const clash = ours.filter((d) => seen.has(d.name)).map((d) => d.name);
+if (clash.length) throw new Error(`plugin-docs.json names functions Strudel already documents: ${clash.join(', ')}`);
+const all2 = [...docs, ...ours].sort((a, b) => a.name.localeCompare(b.name));
+
+fs.writeFileSync(new URL('./ui/docs.json', import.meta.url), JSON.stringify(all2));
+console.log(`extracted ${docs.length} docs + ${ours.length} of ours`);
